@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>4G / 5G 電波品質モニター (LteSignalMonitor) ダウンロード</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --border: #e2e8f0;
+      --code-bg: #f1f5f9;
+      --warn-bg: #fff7ed;
+      --warn-text: #9a3412;
+      --warn-border: #fed7aa;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --accent: #38bdf8;
+        --accent-hover: #0ea5e9;
+        --border: #1e293b;
+        --code-bg: #1e293b;
+        --warn-bg: #431407;
+        --warn-text: #fdba74;
+        --warn-border: #9a3412;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 20px 16px 48px;
+    }
+    .container { max-width: 720px; margin: 0 auto; }
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      margin-bottom: 16px;
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(2, 132, 199, 0.14);
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 24px; margin: 4px 0 8px; }
+    p.lead { color: var(--muted); font-size: 14px; margin: 0 0 20px; }
+    .btn {
+      display: inline-block;
+      background: var(--accent);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 700;
+      padding: 14px 24px;
+      border-radius: 14px;
+      font-size: 16px;
+      width: 100%;
+      max-width: 360px;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-sub {
+      display: inline-block;
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .meta {
+      margin-top: 16px;
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 14px;
+    }
+    h2 { font-size: 17px; margin: 0 0 10px; }
+    ol, ul { margin: 0; padding-left: 20px; font-size: 14px; }
+    li { margin-bottom: 6px; }
+    code {
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+    }
+    .warn {
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border: 1px solid var(--warn-border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="hero">
+      <div class="badge">Android 8.0+ / 4G LTE &amp; 5G NSA/SA / 非Root</div>
+      <h1>4G / 5G 電波品質モニター</h1>
+      <p class="lead">
+        Google Play 不要。Android スマホのブラウザから直接ダウンロードしてインストールできます（v1.0.0・約 1.4 MB）。
+      </p>
+      <a class="btn" href="https://github.com/b5034/lte-signal-monitor/releases/download/v1.0.0/LteSignalMonitor-v1.0.0.apk">
+        APK をダウンロード (v1.0.0)
+      </a>
+      <br>
+      <a class="btn-sub" href="https://github.com/b5034/lte-signal-monitor/releases/latest">
+        GitHub Releases ページを開く →
+      </a>
+      <div class="meta">
+        パッケージ ID: <code>io.github.b5034.ltesignalmonitor</code><br>
+        SHA-256: <code>834fffa9ff21f72b46b7ed25fb4f8f13f6b6972aa589e4ca8666840da32b6d1f</code>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>スマホだけでインストールする手順</h2>
+      <ol>
+        <li>上の「<strong>APK をダウンロード</strong>」ボタンをタップし、<code>LteSignalMonitor-v1.0.0.apk</code> を保存します。</li>
+        <li>ダウンロード完了通知、またはスマホの「Files（ファイル）」アプリからダウンロードした <code>.apk</code> をタップします。</li>
+        <li>「不明なアプリをインストールできません」等の案内が出たら、<strong>「設定」→「この提供元を許可」</strong> をオンにして戻ります。</li>
+        <li>「インストール」をタップして完了です（Play プロテクトの確認が出た場合は内容を確認し「そのままインストール」を選択）。</li>
+        <li>初回起動時に <strong>正確な位置情報</strong>・<strong>電話の状態</strong> の権限を許可し、端末の <strong>位置情報（GPS）スイッチをオン</strong> にしてご利用ください。</li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <h2>搭載機能</h2>
+      <ul>
+        <li><strong>4G / 5G リアルタイム測定</strong>：5G SA / 5G NSA / 4G LTE 自動判別、周波数 (MHz)・EARFCN / NR-ARFCN、0.1 単位の RSRP / RSRQ、SINR、PLMN・PCI・TAC・eNB-LCID・帯域幅・TA 概算距離・周辺セル一覧</li>
+        <li><strong>RSRP・RSRQ 時系列グラフ</strong>：対象切替・基準線・チャネル変化マーカー・ハンドオーバ履歴・24 列 CSV 出力</li>
+        <li><strong>Ping モニター</strong>：ICMP / TCP / HTTPS 対応、RTT グラフ、ジッター・ロス統計、最大 2,000 件ログ</li>
+        <li><strong>再生 / 停止＆記録モード選択</strong>：「ログを保存して再生（CSV 自動保存＆端末書き出し）」と「保存せずにモニタリングのみ」を切り替え可能</li>
+        <li><strong>Galaxy バンド固定支援</strong>：標準バンド選択画面・ServiceMode・通信設定呼び出し、目標バンド/ARFCN のリアルタイム固定監視</li>
+      </ul>
+    </div>
+
+    <div class="warn">
+      <strong>docomo 版 Galaxy（One UI 6〜8・非 Root）でのバンド固定について：</strong><br>
+      Android およびキャリア側の仕様制限により、外部アプリからの特定バンド強制固定（隠し設定や <code>*#2263#</code> の起動）は OS 側でブロックされている場合があります。その場合はアプリ内の「通信設定」での 4G/5G 切り替えと「固定ターゲット監視」をご利用ください。
+    </div>
+
+    <div class="card">
+      <h2>権限とプライバシーについて</h2>
+      <ul>
+        <li><strong>位置情報（ACCESS_FINE_LOCATION） / 電話の状態（READ_PHONE_STATE）</strong>：Android OS 仕様により基地局・周波数・電波強度の取得に必要です。</li>
+        <li>測定データや基地局情報は端末内でのみ処理・保存され、開発者サーバーへ自動送信されません（<code>allowBackup="false"</code>、平文 HTTP 禁止）。</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>

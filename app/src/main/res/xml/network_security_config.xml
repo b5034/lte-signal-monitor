@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- アプリ全体で平文 HTTP 通信を禁止（HTTPS / システム信頼済み CA のみ許可） -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
