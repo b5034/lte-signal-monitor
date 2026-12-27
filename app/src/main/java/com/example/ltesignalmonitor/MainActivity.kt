@@ -302,6 +302,8 @@ class MainActivity : ComponentActivity() {
                             uiState = lteState,
                             onRequestPermissions = requestPermissionsAction,
                             onOpenAppSettings = openAppSettingsAction,
+                            onClickPlay = { showLteModePicker = true },
+                            onStopMonitoring = lteViewModel::stopMonitoring,
                             onSelectWindowSize = lteViewModel::setGraphWindowSize,
                             onSelectSourceMode = lteViewModel::setGraphSourceMode,
                             onClearHistory = lteViewModel::clearGraphHistory,

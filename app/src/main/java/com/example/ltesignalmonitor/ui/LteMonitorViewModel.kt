@@ -39,7 +39,11 @@ data class LteMonitorUiState(
     val intervalSeconds: Int = 2,
     val snapshot: LteSignalSnapshot? = null,
     val stats: SessionStats = SessionStats(),
-    // グラフ表示用の時系列スナップショット履歴（ログ保存モード時のみ記録）
+    // グラフ表示用のリアルタイム履歴（モニタリングのみ・プレビュー時も波形表示するため一時保持）
+    val liveHistory: List<LteSignalSnapshot> = emptyList(),
+    val liveSwitchEvents: List<SignalSwitchEvent> = emptyList(),
+    val liveStats: SessionStats = SessionStats(),
+    // 保存対象の測定履歴（ログ保存モード時のみ記録）
     val history: List<LteSignalSnapshot> = emptyList(),
     val switchEvents: List<SignalSwitchEvent> = emptyList(),
     val savedSignalLogs: List<SavedLogFile> = emptyList(),
@@ -136,13 +140,7 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun startMonitoring(mode: MonitoringRecordMode) {
-        _uiState.update {
-            it.copy(
-                isMonitoring = true,
-                recordMode = mode,
-                lastLogSaveMessage = null
-            )
-        }
+        _uiState.update { LteSignalStateReducer.startMonitoring(it, mode) }
         syncCollection()
     }
 
@@ -256,11 +254,13 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch {
             val snap = repository.captureSnapshotNow()
-            if (_uiState.value.isMonitoring && _uiState.value.recordMode == MonitoringRecordMode.SAVE_LOG) {
-                appendSnapshot(snap, recordHistory = true)
-            } else {
-                appendSnapshot(snap, recordHistory = false)
-            }
+            val monitoring = _uiState.value.isMonitoring
+            appendSnapshot(
+                snap = snap,
+                recordToSavedLog = monitoring && _uiState.value.recordMode == MonitoringRecordMode.SAVE_LOG,
+                updateLiveGraph = true,
+                updateSessionStats = monitoring
+            )
         }
     }
 
@@ -268,7 +268,14 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         if (!_uiState.value.hasPermissions) return
         viewModelScope.launch {
             val snap = repository.captureSnapshotNow()
-            appendSnapshot(snap, recordHistory = false)
+            if (!_uiState.value.isMonitoring) {
+                appendSnapshot(
+                    snap = snap,
+                    recordToSavedLog = false,
+                    updateLiveGraph = _uiState.value.liveHistory.isEmpty(),
+                    updateSessionStats = false
+                )
+            }
         }
     }
 
@@ -277,7 +284,16 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearGraphHistory() {
-        _uiState.update { it.copy(history = emptyList(), switchEvents = emptyList(), stats = SessionStats()) }
+        _uiState.update {
+            it.copy(
+                liveHistory = emptyList(),
+                liveSwitchEvents = emptyList(),
+                liveStats = SessionStats(),
+                history = emptyList(),
+                switchEvents = emptyList(),
+                stats = SessionStats()
+            )
+        }
     }
 
     fun selectTargetBand(band: Int?, isNr: Boolean = false) {
@@ -325,35 +341,23 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(targetBand = null, targetIsNr = false, targetEarfcnText = "") }
     }
 
-    private fun appendSnapshot(snap: LteSignalSnapshot, recordHistory: Boolean) {
+    private fun appendSnapshot(
+        snap: LteSignalSnapshot,
+        recordToSavedLog: Boolean,
+        updateLiveGraph: Boolean,
+        updateSessionStats: Boolean
+    ) {
+        val locationEnabled = repository.isLocationServiceEnabled()
         _uiState.update { state ->
-            if (!recordHistory) {
-                return@update state.copy(
-                    isLocationEnabled = repository.isLocationServiceEnabled(),
-                    snapshot = snap
-                )
-            }
-            val hasPlotValue = snap.rsrpDbm != null ||
-                snap.rsrqDb != null ||
-                snap.nrData?.ssRsrpDbm != null ||
-                snap.nrData?.ssRsrqDb != null
-            val nextHistory = if (snap.isAnySignalDetected && hasPlotValue) {
-                (state.history + snap).takeLast(MAX_HISTORY_SAMPLES)
-            } else {
-                state.history
-            }
-            val newEvents = SignalLogFormatter.detectSwitchEvents(state.snapshot, snap)
-            val nextEvents = if (newEvents.isNotEmpty()) {
-                (state.switchEvents + newEvents).takeLast(MAX_SWITCH_EVENTS)
-            } else {
-                state.switchEvents
-            }
-            state.copy(
-                isLocationEnabled = repository.isLocationServiceEnabled(),
-                snapshot = snap,
-                stats = state.stats.append(snap),
-                history = nextHistory,
-                switchEvents = nextEvents
+            LteSignalStateReducer.appendSnapshot(
+                state = state,
+                snap = snap,
+                isLocationEnabled = locationEnabled,
+                recordToSavedLog = recordToSavedLog,
+                updateLiveGraph = updateLiveGraph,
+                updateSessionStats = updateSessionStats,
+                maxHistorySamples = MAX_HISTORY_SAMPLES,
+                maxSwitchEvents = MAX_SWITCH_EVENTS
             )
         }
     }
@@ -385,7 +389,9 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
                 val state = _uiState.value
                 appendSnapshot(
                     snap = snap,
-                    recordHistory = state.isMonitoring && state.recordMode == MonitoringRecordMode.SAVE_LOG
+                    recordToSavedLog = state.isMonitoring && state.recordMode == MonitoringRecordMode.SAVE_LOG,
+                    updateLiveGraph = state.isMonitoring,
+                    updateSessionStats = state.isMonitoring
                 )
             }
         }

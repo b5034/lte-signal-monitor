@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,10 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -100,6 +104,8 @@ fun SignalGraphContent(
     uiState: LteMonitorUiState,
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onClickPlay: () -> Unit,
+    onStopMonitoring: () -> Unit,
     onSelectWindowSize: (Int) -> Unit,
     onSelectSourceMode: (GraphSourceMode) -> Unit,
     onClearHistory: () -> Unit,
@@ -117,53 +123,33 @@ fun SignalGraphContent(
         return
     }
 
-    val visibleSamples = uiState.history.takeLast(uiState.graphWindowSize)
+    val liveSamples = uiState.liveHistory
+    val visibleSamples = liveSamples.takeLast(uiState.graphWindowSize)
     val snapshot = uiState.snapshot
     val sourceMode = uiState.graphSourceMode
 
-    val rsrpSelector: (LteSignalSnapshot) -> Double? = when (sourceMode) {
-        GraphSourceMode.NR_5G -> { s -> s.nrData?.ssRsrpDbm }
-        GraphSourceMode.LTE_4G -> { s -> s.rsrpDbm }
-        GraphSourceMode.AUTO -> { s -> s.primaryRsrpDbm }
+    val rsrpSelector: (LteSignalSnapshot) -> Double? = { s ->
+        SignalGraphSelector.rsrpValue(s, sourceMode)
     }
-    val rsrqSelector: (LteSignalSnapshot) -> Double? = when (sourceMode) {
-        GraphSourceMode.NR_5G -> { s -> s.nrData?.ssRsrqDb }
-        GraphSourceMode.LTE_4G -> { s -> s.rsrqDb }
-        GraphSourceMode.AUTO -> { s -> s.primaryRsrqDb }
+    val rsrqSelector: (LteSignalSnapshot) -> Double? = { s ->
+        SignalGraphSelector.rsrqValue(s, sourceMode)
     }
-    val arfcnSelector: (LteSignalSnapshot) -> Int? = when (sourceMode) {
-        GraphSourceMode.NR_5G -> { s -> s.nrData?.nrarfcn }
-        GraphSourceMode.LTE_4G -> { s -> s.earfcn }
-        GraphSourceMode.AUTO -> { s ->
-            when (s.connectionMode) {
-                CellularConnectionMode.NR_SA -> s.nrData?.nrarfcn
-                CellularConnectionMode.NR_NSA -> s.nrData?.nrarfcn ?: s.earfcn
-                else -> s.earfcn ?: s.nrData?.nrarfcn
-            }
-        }
+    val arfcnSelector: (LteSignalSnapshot) -> Int? = { s ->
+        SignalGraphSelector.arfcnValue(s, sourceMode)
     }
 
-    val showingNrNow = sourceMode == GraphSourceMode.NR_5G ||
-        (sourceMode == GraphSourceMode.AUTO && snapshot?.nrData?.ssRsrpDbm != null)
-    val currentRsrp = snapshot?.let(rsrpSelector)
-    val currentRsrq = snapshot?.let(rsrqSelector)
-    val currentRsrpRank = if (showingNrNow) {
-        snapshot?.nrData?.rsrpRank ?: SignalQualityRank.UNKNOWN
-    } else {
-        snapshot?.rsrpRank ?: SignalQualityRank.UNKNOWN
-    }
-    val currentRsrqRank = if (showingNrNow) {
-        snapshot?.nrData?.rsrqRank ?: SignalQualityRank.UNKNOWN
-    } else {
-        snapshot?.rsrqRank ?: SignalQualityRank.UNKNOWN
-    }
-    val rsrpStats = if (showingNrNow) uiState.stats.nrRsrp else uiState.stats.rsrp
-    val rsrqStats = if (showingNrNow) uiState.stats.nrRsrq else uiState.stats.rsrq
-    val metricPrefix = when (sourceMode) {
-        GraphSourceMode.NR_5G -> "5G SS-"
-        GraphSourceMode.LTE_4G -> "4G "
-        GraphSourceMode.AUTO -> if (showingNrNow) "5G SS-" else "4G "
-    }
+    val rsrpBinding = SignalGraphSelector.resolveRsrpBinding(
+        snapshot = snapshot,
+        samples = visibleSamples,
+        sourceMode = sourceMode,
+        sessionStats = uiState.liveStats
+    )
+    val rsrqBinding = SignalGraphSelector.resolveRsrqBinding(
+        snapshot = snapshot,
+        samples = visibleSamples,
+        sourceMode = sourceMode,
+        sessionStats = uiState.liveStats
+    )
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -179,10 +165,10 @@ fun SignalGraphContent(
                     )
                 ) {
                     Text(
-                        text = "現在は「保存せずにモニタリングのみ」で動作中のため、新しい測定値は履歴・ログには蓄積されません。",
+                        text = "「保存せずにモニタリングのみ」で測定中です。リアルタイムグラフは更新されますが、CSV ログ・ファイルには保存されません。",
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF16A34A)
+                        color = Color(0xFF15803D)
                     )
                 }
             }
@@ -192,6 +178,9 @@ fun SignalGraphContent(
             GraphControlCard(
                 uiState = uiState,
                 visibleCount = visibleSamples.size,
+                liveTotalCount = liveSamples.size,
+                onClickPlay = onClickPlay,
+                onStopMonitoring = onStopMonitoring,
                 onSelectWindowSize = onSelectWindowSize,
                 onSelectSourceMode = onSelectSourceMode,
                 onClearHistory = onClearHistory
@@ -200,49 +189,54 @@ fun SignalGraphContent(
 
         item {
             SignalTimeSeriesCard(
-                title = "${metricPrefix}RSRP 推移",
+                title = rsrpBinding.title,
                 subtitle = "受信電力（0.1 dBm 単位）",
                 unit = "dBm",
-                currentValue = currentRsrp,
-                rank = currentRsrpRank,
-                stats = rsrpStats,
+                sourceModeLabel = sourceMode.label,
+                isMonitoring = uiState.isMonitoring,
+                currentValue = rsrpBinding.currentValue,
+                rank = rsrpBinding.rank,
+                stats = rsrpBinding.stats,
                 samples = visibleSamples,
                 valueSelector = rsrpSelector,
                 arfcnSelector = arfcnSelector,
                 defaultMinY = -130.0,
                 defaultMaxY = -60.0,
-                lineColor = if (showingNrNow) Color(0xFF7C3AED) else Color(0xFF0284C7),
+                lineColor = if (rsrpBinding.isNr) Color(0xFF7C3AED) else Color(0xFF0284C7),
                 thresholds = RSRP_THRESHOLDS
             )
         }
 
         item {
             SignalTimeSeriesCard(
-                title = "${metricPrefix}RSRQ 推移",
+                title = rsrqBinding.title,
                 subtitle = "受信品質（0.1 dB 単位）",
                 unit = "dB",
-                currentValue = currentRsrq,
-                rank = currentRsrqRank,
-                stats = rsrqStats,
+                sourceModeLabel = sourceMode.label,
+                isMonitoring = uiState.isMonitoring,
+                currentValue = rsrqBinding.currentValue,
+                rank = rsrqBinding.rank,
+                stats = rsrqBinding.stats,
                 samples = visibleSamples,
                 valueSelector = rsrqSelector,
                 arfcnSelector = arfcnSelector,
                 defaultMinY = -25.0,
                 defaultMaxY = -3.0,
-                lineColor = if (showingNrNow) Color(0xFFEC4899) else Color(0xFF8B5CF6),
+                lineColor = if (rsrqBinding.isNr) Color(0xFFEC4899) else Color(0xFF8B5CF6),
                 thresholds = RSRQ_THRESHOLDS
             )
         }
 
         item {
             RecentSignalTableCard(
-                samples = uiState.history.takeLast(10).asReversed(),
-                sourceMode = sourceMode
+                samples = liveSamples.takeLast(10).asReversed(),
+                sourceMode = sourceMode,
+                isSavedLogMode = uiState.history.isNotEmpty()
             )
         }
 
         item {
-            SwitchEventsCard(events = uiState.switchEvents.asReversed())
+            SwitchEventsCard(events = uiState.liveSwitchEvents.asReversed())
         }
 
         item {
@@ -320,11 +314,15 @@ private fun GraphPermissionPrompt(
 private fun GraphControlCard(
     uiState: LteMonitorUiState,
     visibleCount: Int,
+    liveTotalCount: Int,
+    onClickPlay: () -> Unit,
+    onStopMonitoring: () -> Unit,
     onSelectWindowSize: (Int) -> Unit,
     onSelectSourceMode: (GraphSourceMode) -> Unit,
     onClearHistory: () -> Unit
 ) {
     val snapshot = uiState.snapshot
+    val canClear = liveTotalCount > 0 || uiState.history.isNotEmpty()
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -383,7 +381,7 @@ private fun GraphControlCard(
 
                 TextButton(
                     onClick = onClearHistory,
-                    enabled = uiState.history.isNotEmpty()
+                    enabled = canClear
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
@@ -393,6 +391,53 @@ private fun GraphControlCard(
                     Spacer(modifier = Modifier.width(2.dp))
                     Text("クリア")
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onClickPlay,
+                    enabled = !uiState.isMonitoring,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("再生", maxLines = 1, softWrap = false)
+                }
+
+                Button(
+                    onClick = onStopMonitoring,
+                    enabled = uiState.isMonitoring,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("停止", maxLines = 1, softWrap = false)
+                }
+            }
+
+            if (uiState.lastLogSaveMessage != null) {
+                Text(
+                    text = uiState.lastLogSaveMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             // 表示対象切替（自動 / 5G NR / 4G LTE）
@@ -420,8 +465,13 @@ private fun GraphControlCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val countSummary = if (uiState.recordMode == MonitoringRecordMode.MONITOR_ONLY && uiState.history.isEmpty()) {
+                    "表示: $visibleCount / ${liveTotalCount}件（モニタリング表示）"
+                } else {
+                    "表示: $visibleCount / ${liveTotalCount}件（保存対象: ${uiState.history.size}件）"
+                }
                 Text(
-                    text = "表示: $visibleCount / ${uiState.history.size}件",
+                    text = countSummary,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = FontFamily.Monospace
@@ -508,6 +558,8 @@ private fun SignalTimeSeriesCard(
     title: String,
     subtitle: String,
     unit: String,
+    sourceModeLabel: String,
+    isMonitoring: Boolean,
     currentValue: Double?,
     rank: SignalQualityRank,
     stats: MetricStats?,
@@ -591,6 +643,8 @@ private fun SignalTimeSeriesCard(
                 minY = minY,
                 maxY = maxY,
                 unit = unit,
+                sourceModeLabel = sourceModeLabel,
+                isMonitoring = isMonitoring,
                 lineColor = lineColor,
                 thresholds = thresholds
             )
@@ -641,6 +695,8 @@ private fun SignalLineChart(
     minY: Double,
     maxY: Double,
     unit: String,
+    sourceModeLabel: String,
+    isMonitoring: Boolean,
     lineColor: Color,
     thresholds: List<ChartThreshold>
 ) {
@@ -661,160 +717,214 @@ private fun SignalLineChart(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
+                val emptyMessage = when {
+                    samples.isNotEmpty() ->
+                        "選択中の対象（$sourceModeLabel）ではこの指標がモデムから未報告です（上の「対象」で切替できます）"
+                    isMonitoring ->
+                        "4G / 5G 電波の受信待機中です。受信次第グラフを描画します"
+                    else ->
+                        "上の「▶ 再生」を押すと 4G / 5G 電波を連続計測し、リアルタイムでグラフ描画します"
+                }
                 Text(
-                    text = "4G / 5G 電波を受信するとリアルタイムにグラフ描画されます",
+                    text = emptyMessage,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = String.format(Locale.US, "%.0f %s", maxY, unit),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = String.format(Locale.US, "%.0f %s", midY, unit),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = String.format(Locale.US, "%.0f %s", minY, unit),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 52.dp, top = 6.dp, bottom = 6.dp, end = 6.dp)
-            ) {
-                val width = size.width
-                val height = size.height
-                if (width <= 0f || height <= 0f) return@Canvas
-
-                fun yFor(v: Double): Float {
-                    val ratio = ((v - minY) / rangeY).toFloat().coerceIn(0f, 1f)
-                    return height * (1f - ratio)
-                }
-
-                val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-
-                listOf(0f, height / 2f, height).forEach { y ->
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(width, y),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = dash
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.0f %s", maxY, unit),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.0f %s", midY, unit),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.0f %s", minY, unit),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
-                thresholds.forEach { th ->
-                    if (th.value in minY..maxY) {
-                        val y = yFor(th.value)
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(top = 8.dp, bottom = 8.dp, end = 6.dp)
+                ) {
+                    val width = size.width
+                    val height = size.height
+                    if (width <= 0f || height <= 0f) return@Canvas
+
+                    fun yFor(v: Double): Float {
+                        val ratio = ((v - minY) / rangeY).toFloat().coerceIn(0f, 1f)
+                        return height * (1f - ratio)
+                    }
+
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+                    listOf(0f, height / 2f, height).forEach { y ->
                         drawLine(
-                            color = th.color.copy(alpha = 0.35f),
+                            color = gridColor,
                             start = Offset(0f, y),
                             end = Offset(width, y),
                             strokeWidth = 1.dp.toPx(),
                             pathEffect = dash
                         )
                     }
-                }
 
-                val slotCount = maxOf(values.size - 1, 1)
-                val stepX = width / slotCount.toFloat()
+                    thresholds.forEach { th ->
+                        if (th.value in minY..maxY) {
+                            val y = yFor(th.value)
+                            drawLine(
+                                color = th.color.copy(alpha = 0.35f),
+                                start = Offset(0f, y),
+                                end = Offset(width, y),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = dash
+                            )
+                        }
+                    }
 
-                for (i in 1 until samples.size) {
-                    val prevArfcn = arfcnSelector(samples[i - 1])
-                    val currArfcn = arfcnSelector(samples[i])
-                    if (prevArfcn != null && currArfcn != null && prevArfcn != currArfcn) {
-                        val x = i * stepX
+                    val slotCount = maxOf(values.size - 1, 1)
+                    val stepX = width / slotCount.toFloat()
+
+                    for (i in 1 until samples.size) {
+                        val prevArfcn = arfcnSelector(samples[i - 1])
+                        val currArfcn = arfcnSelector(samples[i])
+                        if (prevArfcn != null && currArfcn != null && prevArfcn != currArfcn) {
+                            val x = i * stepX
+                            drawLine(
+                                color = Color(0xFFF59E0B).copy(alpha = 0.55f),
+                                start = Offset(x, 0f),
+                                end = Offset(x, height),
+                                strokeWidth = 1.5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                            )
+                        }
+                    }
+
+                    val segments = mutableListOf<List<Offset>>()
+                    var currentSegment = mutableListOf<Offset>()
+
+                    values.forEachIndexed { index, v ->
+                        val x = if (values.size == 1) width * 0.5f else index * stepX
+                        if (v != null) {
+                            currentSegment.add(Offset(x, yFor(v)))
+                        } else if (currentSegment.isNotEmpty()) {
+                            segments.add(currentSegment)
+                            currentSegment = mutableListOf()
+                        }
+                    }
+                    if (currentSegment.isNotEmpty()) {
+                        segments.add(currentSegment)
+                    }
+
+                    // 欠損区間（一時的な 5G NR 未検出など）を薄い破線で補助接続
+                    val gapDash = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                    for (idx in 0 until segments.lastIndex) {
+                        val from = segments[idx].last()
+                        val to = segments[idx + 1].first()
                         drawLine(
-                            color = Color(0xFFF59E0B).copy(alpha = 0.55f),
-                            start = Offset(x, 0f),
-                            end = Offset(x, height),
+                            color = lineColor.copy(alpha = 0.45f),
+                            start = from,
+                            end = to,
                             strokeWidth = 1.5.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                            pathEffect = gapDash
                         )
                     }
-                }
 
-                val segments = mutableListOf<List<Offset>>()
-                var currentSegment = mutableListOf<Offset>()
-
-                values.forEachIndexed { index, v ->
-                    val x = if (values.size == 1) width else index * stepX
-                    if (v != null) {
-                        currentSegment.add(Offset(x, yFor(v)))
-                    } else if (currentSegment.isNotEmpty()) {
-                        segments.add(currentSegment)
-                        currentSegment = mutableListOf()
-                    }
-                }
-                if (currentSegment.isNotEmpty()) {
-                    segments.add(currentSegment)
-                }
-
-                segments.forEach { points ->
-                    if (points.size >= 2) {
-                        val linePath = Path().apply {
-                            moveTo(points.first().x, points.first().y)
-                            points.drop(1).forEach { pt -> lineTo(pt.x, pt.y) }
-                        }
-                        val fillPath = Path().apply {
-                            moveTo(points.first().x, height)
-                            points.forEach { pt -> lineTo(pt.x, pt.y) }
-                            lineTo(points.last().x, height)
-                            close()
-                        }
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    lineColor.copy(alpha = 0.28f),
-                                    lineColor.copy(alpha = 0.02f)
+                    segments.forEach { points ->
+                        if (points.size >= 2) {
+                            val linePath = Path().apply {
+                                moveTo(points.first().x, points.first().y)
+                                points.drop(1).forEach { pt -> lineTo(pt.x, pt.y) }
+                            }
+                            val fillPath = Path().apply {
+                                moveTo(points.first().x, height)
+                                points.forEach { pt -> lineTo(pt.x, pt.y) }
+                                lineTo(points.last().x, height)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        lineColor.copy(alpha = 0.28f),
+                                        lineColor.copy(alpha = 0.02f)
+                                    )
                                 )
                             )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = lineColor,
-                            style = Stroke(
-                                width = 2.5.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                            drawPath(
+                                path = linePath,
+                                color = lineColor,
+                                style = Stroke(
+                                    width = 2.5.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
+                        } else if (points.size == 1) {
+                            val pt = points.first()
+                            if (values.size == 1) {
+                                drawLine(
+                                    color = lineColor.copy(alpha = 0.35f),
+                                    start = Offset(0f, pt.y),
+                                    end = Offset(width, pt.y),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    pathEffect = gapDash
+                                )
+                            }
+                            drawCircle(
+                                color = lineColor.copy(alpha = 0.22f),
+                                radius = 7.5.dp.toPx(),
+                                center = pt
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = 4.dp.toPx(),
+                                center = pt
+                            )
+                        }
+                    }
+
+                    segments.lastOrNull()?.lastOrNull()?.let { latestPt ->
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.25f),
+                            radius = 7.dp.toPx(),
+                            center = latestPt
                         )
-                    } else if (points.size == 1) {
                         drawCircle(
                             color = lineColor,
-                            radius = 4.dp.toPx(),
-                            center = points.first()
+                            radius = 3.5.dp.toPx(),
+                            center = latestPt
                         )
                     }
-                }
-
-                segments.lastOrNull()?.lastOrNull()?.let { latestPt ->
-                    drawCircle(
-                        color = lineColor.copy(alpha = 0.25f),
-                        radius = 7.dp.toPx(),
-                        center = latestPt
-                    )
-                    drawCircle(
-                        color = lineColor,
-                        radius = 3.5.dp.toPx(),
-                        center = latestPt
-                    )
                 }
             }
         }
@@ -824,7 +934,8 @@ private fun SignalLineChart(
 @Composable
 private fun RecentSignalTableCard(
     samples: List<LteSignalSnapshot>,
-    sourceMode: GraphSourceMode
+    sourceMode: GraphSourceMode,
+    isSavedLogMode: Boolean
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -832,11 +943,22 @@ private fun RecentSignalTableCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "直近の測定履歴（最新10件）",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "直近の測定履歴（最新10件）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isSavedLogMode) "保存対象ログ" else "ライブ表示",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
 
             if (samples.isEmpty()) {
@@ -866,16 +988,15 @@ private fun RecentSignalTableCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
                 samples.forEachIndexed { index, snap ->
-                    val useNr = sourceMode == GraphSourceMode.NR_5G ||
-                        (sourceMode == GraphSourceMode.AUTO && snap.nrData?.ssRsrpDbm != null)
-                    val bandLabel = if (useNr) {
-                        snap.nrData?.bandInfo?.bandCode ?: "--"
-                    } else {
-                        snap.bandInfo?.bandCode ?: "--"
+                    val bandLabel = when (sourceMode) {
+                        GraphSourceMode.NR_5G -> snap.nrData?.bandInfo?.bandCode ?: "--"
+                        GraphSourceMode.LTE_4G -> snap.bandInfo?.bandCode ?: "--"
+                        GraphSourceMode.AUTO ->
+                            snap.nrData?.bandInfo?.bandCode ?: snap.bandInfo?.bandCode ?: "--"
                     }
-                    val rsrpVal = if (useNr) snap.nrData?.ssRsrpDbm else snap.rsrpDbm
-                    val rsrqVal = if (useNr) snap.nrData?.ssRsrqDb else snap.rsrqDb
-                    val sinrVal = if (useNr) snap.nrData?.ssSinrDb else snap.sinrDb
+                    val rsrpVal = SignalGraphSelector.rsrpValue(snap, sourceMode)
+                    val rsrqVal = SignalGraphSelector.rsrqValue(snap, sourceMode)
+                    val sinrVal = SignalGraphSelector.sinrValue(snap, sourceMode)
 
                     Row(
                         modifier = Modifier
