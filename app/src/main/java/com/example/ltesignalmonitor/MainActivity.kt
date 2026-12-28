@@ -193,7 +193,11 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     AppTab.PING -> {
-                                        if (pingState.samples.isNotEmpty()) {
+                                        if (
+                                            pingState.samples.isNotEmpty() ||
+                                            pingState.liveSamples.isNotEmpty() ||
+                                            pingState.stats.sentCount > 0
+                                        ) {
                                             IconButton(onClick = pingViewModel::clearHistory) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.DeleteOutline,
@@ -290,7 +294,7 @@ class MainActivity : ComponentActivity() {
                                     runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
                                 }
                             },
-                            onSelectInterval = lteViewModel::setIntervalSeconds,
+                            onSelectInterval = lteViewModel::setIntervalMillis,
                             onClickPlay = { showLteModePicker = true },
                             onStopMonitoring = lteViewModel::stopMonitoring,
                             onResetStats = lteViewModel::resetStats,

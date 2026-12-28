@@ -2,10 +2,12 @@ package com.example.ltesignalmonitor.data
 
 import android.Manifest
 import android.annotation.SuppressLint
+import androidx.annotation.RequiresApi
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
+import android.telephony.AccessNetworkConstants
 import android.telephony.CellIdentityLte
 import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
@@ -13,6 +15,7 @@ import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.CellSignalStrengthLte
 import android.telephony.CellSignalStrengthNr
+import android.telephony.NetworkRegistrationInfo
 import android.telephony.SignalStrength
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
@@ -193,7 +196,7 @@ class LteSignalRepository(private val context: Context) {
 
         val pollingJob = launch {
             while (isActive) {
-                delay(intervalMillis.coerceAtLeast(1000L))
+                delay(intervalMillis.coerceAtLeast(MIN_POLL_INTERVAL_MILLIS))
                 requestFreshUpdate()
             }
         }
@@ -244,7 +247,7 @@ class LteSignalRepository(private val context: Context) {
                             }
                         )
                     } catch (_: Exception) {
-                        if (cont.isActive) cont.resume(emptyList())
+                        if (cont.isActive) cont.resume(safeGetAllCellInfo(tm))
                     }
                 }
             } ?: safeGetAllCellInfo(tm)
@@ -350,10 +353,12 @@ class LteSignalRepository(private val context: Context) {
 
         // --- 5G NR (SA / NSA) 取得 (Android 10+) ---
         val isNsaOverride = isNsaOverrideType(overrideNetworkType)
+        val hasFallbackNr = hasFallbackNrStrength(fallbackSignalStrength)
+        val isServiceStateNr = isServiceStateNrActive(tm)
         val nrExtract = extractNrData(
             cells = cells,
             fallbackSignalStrength = fallbackSignalStrength,
-            expectNr = dataType == NETWORK_TYPE_NR_COMPAT || isNsaOverride
+            expectNr = dataType == NETWORK_TYPE_NR_COMPAT || isNsaOverride || hasFallbackNr || isServiceStateNr
         )
         val nrData = nrExtract?.data
         val servingNrCell = nrExtract?.servingCell
@@ -466,28 +471,23 @@ class LteSignalRepository(private val context: Context) {
         val selectedNrCell: CellInfoNr? = selectServingNrCell(nrCells, expectNr)
         val nrIdentity = selectedNrCell?.cellIdentity as? CellIdentityNr
         val primaryNrStrength = selectedNrCell?.cellSignalStrength as? CellSignalStrengthNr
-        val fallbackNrStrength = fallbackSignalStrength
+        val fallbackNrStrengths = fallbackSignalStrength
             ?.getCellSignalStrengths(CellSignalStrengthNr::class.java)
-            ?.firstOrNull()
+            .orEmpty()
 
-        if (nrIdentity == null && primaryNrStrength == null && fallbackNrStrength == null) {
+        val allStrengths = buildList {
+            if (primaryNrStrength != null) add(primaryNrStrength)
+            addAll(fallbackNrStrengths)
+        }
+
+        if (nrIdentity == null && allStrengths.isEmpty()) {
             return null
         }
 
-        val ssRsrp = (primaryNrStrength?.ssRsrp?.normalizeRange(-140, -44)
-            ?: primaryNrStrength?.csiRsrp?.normalizeRange(-140, -44)
-            ?: fallbackNrStrength?.ssRsrp?.normalizeRange(-140, -44)
-            ?: fallbackNrStrength?.csiRsrp?.normalizeRange(-140, -44))?.toDouble()
-
-        val ssRsrq = (primaryNrStrength?.ssRsrq?.normalizeRange(-43, 20)
-            ?: primaryNrStrength?.csiRsrq?.normalizeRange(-43, 20)
-            ?: fallbackNrStrength?.ssRsrq?.normalizeRange(-43, 20)
-            ?: fallbackNrStrength?.csiRsrq?.normalizeRange(-43, 20))?.toDouble()
-
-        val ssSinr = primaryNrStrength?.ssSinr?.normalizeRange(-23, 40)
-            ?: primaryNrStrength?.csiSinr?.normalizeRange(-23, 40)
-            ?: fallbackNrStrength?.ssSinr?.normalizeRange(-23, 40)
-            ?: fallbackNrStrength?.csiSinr?.normalizeRange(-23, 40)
+        val resolved = selectNrSignalValues(allStrengths.map { it.toNrStrengthCandidate() })
+        val ssRsrp = resolved.rsrpDbm
+        val ssRsrq = resolved.rsrqDb
+        val ssSinr = resolved.sinrDb
 
         val nrarfcn = nrIdentity?.nrarfcn?.normalizeRange(0, 3279165)
         val pci = nrIdentity?.pci?.normalizeRange(0, 1007)
@@ -515,6 +515,7 @@ class LteSignalRepository(private val context: Context) {
             ssRsrpDbm = ssRsrp,
             ssRsrqDb = ssRsrq,
             ssSinrDb = ssSinr,
+            rsrpSourceLabel = resolved.rsrpSourceLabel,
             rsrpRank = rsrpRank,
             rsrqRank = rsrqRank,
             sinrRank = sinrRank,
@@ -592,9 +593,10 @@ class LteSignalRepository(private val context: Context) {
                 val sig = cell.cellSignalStrength as? CellSignalStrengthNr
                 val nrarfcn = id?.nrarfcn?.normalizeRange(0, 3279165)
                 val pci = id?.pci?.normalizeRange(0, 1007)
-                val rsrp = (sig?.ssRsrp?.normalizeRange(-140, -44) ?: sig?.csiRsrp?.normalizeRange(-140, -44))?.toDouble()
-                val rsrq = (sig?.ssRsrq?.normalizeRange(-43, 20) ?: sig?.csiRsrq?.normalizeRange(-43, 20))?.toDouble()
-                val sinr = sig?.ssSinr?.normalizeRange(-23, 40) ?: sig?.csiSinr?.normalizeRange(-23, 40)
+                val resolvedNeighbor = sig?.let { selectNrSignalValues(listOf(it.toNrStrengthCandidate())) }
+                val rsrp = resolvedNeighbor?.rsrpDbm
+                val rsrq = resolvedNeighbor?.rsrqDb
+                val sinr = resolvedNeighbor?.sinrDb
                 val bands = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) id?.bands else null
                 val bandInfo = NrBandResolver.resolve(nrarfcn, bands)
                 val secondary = cell.cellConnectionStatus == CellInfo.CONNECTION_SECONDARY_SERVING
@@ -627,21 +629,76 @@ class LteSignalRepository(private val context: Context) {
     ): CellInfoNr? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || nrCells.isEmpty()) return null
 
+        // 各優先階層内で SS-RSRP / CSI-RSRP / dBm を実際に持つセルを最優先で選択
+        fun pickBestInTier(candidates: List<CellInfoNr>): CellInfoNr? {
+            if (candidates.isEmpty()) return null
+            return candidates.maxByOrNull { cell ->
+                val sig = cell.cellSignalStrength as? CellSignalStrengthNr
+                when {
+                    sig == null -> 0
+                    normalizeNrRsrp(sig.ssRsrp) != null -> 3
+                    normalizeNrRsrp(sig.csiRsrp) != null -> 2
+                    normalizeNrRsrp(sig.dbm) != null -> 1
+                    else -> 0
+                }
+            }
+        }
+
         // 1. 5G SA プライマリサービング
-        nrCells.firstOrNull {
-            it.isRegistered && it.cellConnectionStatus == CellInfo.CONNECTION_PRIMARY_SERVING
-        }?.let { return it }
+        pickBestInTier(
+            nrCells.filter { it.isRegistered && it.cellConnectionStatus == CellInfo.CONNECTION_PRIMARY_SERVING }
+        )?.let { return it }
 
         // 2. 5G NSA セカンダリサービング (EN-DC)
-        nrCells.firstOrNull {
-            it.cellConnectionStatus == CellInfo.CONNECTION_SECONDARY_SERVING
-        }?.let { return it }
+        pickBestInTier(
+            nrCells.filter { it.cellConnectionStatus == CellInfo.CONNECTION_SECONDARY_SERVING }
+        )?.let { return it }
 
         // 3. 登録済み NR セル
-        nrCells.firstOrNull { it.isRegistered }?.let { return it }
+        pickBestInTier(nrCells.filter { it.isRegistered })?.let { return it }
 
         // 4. 一部 OEM では NSA セカンダリ NR が isRegistered=false で返るため、NR 接続兆候時のみ採用
-        return if (expectNr) nrCells.firstOrNull() else null
+        return if (expectNr) pickBestInTier(nrCells) else null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun isServiceStateNrActive(tm: TelephonyManager): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return try {
+            tm.serviceState?.networkRegistrationInfoList?.any { info ->
+                val registered = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    info.isNetworkRegistered
+                } else {
+                    @Suppress("DEPRECATION")
+                    info.isRegistered
+                }
+                info.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WWAN &&
+                    info.domain == NetworkRegistrationInfo.DOMAIN_PS &&
+                    registered &&
+                    (info.accessNetworkTechnology == NETWORK_TYPE_NR_COMPAT ||
+                        info.cellIdentity is CellIdentityNr)
+            } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasFallbackNrStrength(signalStrength: SignalStrength?): Boolean {
+        if (signalStrength == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return signalStrength.getCellSignalStrengths(CellSignalStrengthNr::class.java).isNotEmpty()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun CellSignalStrengthNr.toNrStrengthCandidate(): NrStrengthCandidate {
+        return NrStrengthCandidate(
+            ssRsrp = ssRsrp,
+            csiRsrp = csiRsrp,
+            dbm = dbm,
+            ssRsrq = ssRsrq,
+            csiRsrq = csiRsrq,
+            ssSinr = ssSinr,
+            csiSinr = csiSinr
+        )
     }
 
     private fun selectServingLteCell(cells: List<CellInfo>): CellInfoLte? {
@@ -726,13 +783,84 @@ class LteSignalRepository(private val context: Context) {
         }
     }
 
+    internal data class NrStrengthCandidate(
+        val ssRsrp: Int? = null,
+        val csiRsrp: Int? = null,
+        val dbm: Int? = null,
+        val ssRsrq: Int? = null,
+        val csiRsrq: Int? = null,
+        val ssSinr: Int? = null,
+        val csiSinr: Int? = null
+    )
+
+    internal data class ResolvedNrSignalValues(
+        val rsrpDbm: Double?,
+        val rsrpSourceLabel: String,
+        val rsrqDb: Double?,
+        val sinrDb: Int?
+    )
+
     companion object {
         private const val UNAVAILABLE = Int.MAX_VALUE
+        internal const val MIN_POLL_INTERVAL_MILLIS = 500L
+        internal const val NR_RSRP_MIN_DBM = -156
+        internal const val NR_RSRP_MAX_DBM = -31
         internal const val NETWORK_TYPE_NR_COMPAT = 20
         internal const val OVERRIDE_NONE = 0
         internal const val OVERRIDE_NR_NSA = 3
         internal const val OVERRIDE_NR_NSA_MMWAVE = 4
         internal const val OVERRIDE_NR_ADVANCED = 5
+
+        /**
+         * 3GPP TS 38.133 / Android 13+ 準拠の NR SS-RSRP 有効範囲 (-156..-31 dBm) を正規化する。
+         */
+        internal fun normalizeNrRsrp(raw: Int?): Double? {
+            if (raw == null || raw == UNAVAILABLE) return null
+            return if (raw in NR_RSRP_MIN_DBM..NR_RSRP_MAX_DBM) raw.toDouble() else null
+        }
+
+        private fun normalizeNrRsrq(raw: Int?): Double? {
+            if (raw == null || raw == UNAVAILABLE) return null
+            return if (raw in -43..20) raw.toDouble() else null
+        }
+
+        private fun normalizeNrSinr(raw: Int?): Int? {
+            if (raw == null || raw == UNAVAILABLE) return null
+            return if (raw in -23..40) raw else null
+        }
+
+        /**
+         * 複数ソース（CellInfoNr / SignalStrength 群）から、SS 値を全候補横断で最優先採用し、
+         * 未報告時のみ CSI 値や NR dBm 値へフォールバックする。
+         */
+        internal fun selectNrSignalValues(candidates: List<NrStrengthCandidate>): ResolvedNrSignalValues {
+            var rsrpDbm: Double? = null
+            var rsrpSource = "SS-RSRP"
+
+            candidates.firstNotNullOfOrNull { normalizeNrRsrp(it.ssRsrp) }?.let {
+                rsrpDbm = it
+                rsrpSource = "SS-RSRP"
+            } ?: candidates.firstNotNullOfOrNull { normalizeNrRsrp(it.csiRsrp) }?.let {
+                rsrpDbm = it
+                rsrpSource = "CSI-RSRP"
+            } ?: candidates.firstNotNullOfOrNull { normalizeNrRsrp(it.dbm) }?.let {
+                rsrpDbm = it
+                rsrpSource = "NR dBm"
+            }
+
+            val rsrqDb = candidates.firstNotNullOfOrNull { normalizeNrRsrq(it.ssRsrq) }
+                ?: candidates.firstNotNullOfOrNull { normalizeNrRsrq(it.csiRsrq) }
+
+            val sinrDb = candidates.firstNotNullOfOrNull { normalizeNrSinr(it.ssSinr) }
+                ?: candidates.firstNotNullOfOrNull { normalizeNrSinr(it.csiSinr) }
+
+            return ResolvedNrSignalValues(
+                rsrpDbm = rsrpDbm,
+                rsrpSourceLabel = rsrpSource,
+                rsrqDb = rsrqDb,
+                sinrDb = sinrDb
+            )
+        }
 
         private fun isNsaOverrideType(overrideType: Int): Boolean {
             return overrideType == OVERRIDE_NR_NSA ||

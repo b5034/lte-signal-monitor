@@ -7,19 +7,24 @@ import androidx.lifecycle.viewModelScope
 import com.example.ltesignalmonitor.data.LogFileRepository
 import com.example.ltesignalmonitor.data.LteBandResolver
 import com.example.ltesignalmonitor.data.LteSignalRepository
+import com.example.ltesignalmonitor.data.PingEngine
 import com.example.ltesignalmonitor.data.SignalLogFormatter
 import com.example.ltesignalmonitor.model.BandLockStatus
 import com.example.ltesignalmonitor.model.CellularConnectionMode
 import com.example.ltesignalmonitor.model.LteSignalSnapshot
 import com.example.ltesignalmonitor.model.MonitoringRecordMode
+import com.example.ltesignalmonitor.model.PingProtocol
+import com.example.ltesignalmonitor.model.PingSample
 import com.example.ltesignalmonitor.model.SavedLogFile
 import com.example.ltesignalmonitor.model.SessionStats
 import com.example.ltesignalmonitor.model.SignalSwitchEvent
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class GraphSourceMode(val label: String) {
@@ -36,7 +41,7 @@ data class LteMonitorUiState(
     val isMonitoring: Boolean = false,
     val recordMode: MonitoringRecordMode = MonitoringRecordMode.MONITOR_ONLY,
     val isForeground: Boolean = false,
-    val intervalSeconds: Int = 2,
+    val intervalMillis: Long = MeasurementIntervalConfig.DEFAULT_MILLIS,
     val snapshot: LteSignalSnapshot? = null,
     val stats: SessionStats = SessionStats(),
     // グラフ表示用のリアルタイム履歴（モニタリングのみ・プレビュー時も波形表示するため一時保持）
@@ -53,7 +58,14 @@ data class LteMonitorUiState(
     // 周波数・バンド固定監視用ターゲット（4G LTE / 5G NR 両対応）
     val targetBand: Int? = null,
     val targetIsNr: Boolean = false,
-    val targetEarfcnText: String = ""
+    val targetEarfcnText: String = "",
+    // 5G NSA 休止時等でも直前に取得した有効な SS-RSRP を参照できるよう保持
+    val lastValidNrRsrpDbm: Double? = null,
+    val lastValidNrRsrpTimestampMillis: Long? = null,
+    val lastValidNrRsrpLabel: String? = null,
+    val lastValidNrBandLabel: String? = null,
+    // 測定中の 8.8.8.8 常時 Ping 状態（ログファイルは残さない）
+    val keepAlivePingSample: PingSample? = null
 ) {
     val targetEarfcn: Int?
         get() = targetEarfcnText.toIntOrNull()
@@ -93,6 +105,8 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
     val uiState: StateFlow<LteMonitorUiState> = _uiState.asStateFlow()
 
     private var collectionJob: Job? = null
+    private var keepAlivePingJob: Job? = null
+    private var keepAliveSeq = 0
 
     fun setForeground(foreground: Boolean) {
         _uiState.update {
@@ -172,7 +186,8 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 isMonitoring = false,
                 savedSignalLogs = updatedLogs,
-                lastLogSaveMessage = saveMsg
+                lastLogSaveMessage = saveMsg,
+                keepAlivePingSample = null
             )
         }
     }
@@ -226,9 +241,10 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(lastLogSaveMessage = null) }
     }
 
-    fun setIntervalSeconds(seconds: Int) {
-        if (_uiState.value.intervalSeconds == seconds) return
-        _uiState.update { it.copy(intervalSeconds = seconds) }
+    fun setIntervalMillis(millis: Long) {
+        val normalized = MeasurementIntervalConfig.normalizeHalfSecondMillis(millis)
+        if (_uiState.value.intervalMillis == normalized) return
+        _uiState.update { it.copy(intervalMillis = normalized) }
         restartCollectionIfActive()
     }
 
@@ -280,7 +296,15 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun resetStats() {
-        _uiState.update { it.copy(stats = SessionStats()) }
+        _uiState.update {
+            it.copy(
+                stats = SessionStats(),
+                lastValidNrRsrpDbm = null,
+                lastValidNrRsrpTimestampMillis = null,
+                lastValidNrRsrpLabel = null,
+                lastValidNrBandLabel = null
+            )
+        }
     }
 
     fun clearGraphHistory() {
@@ -291,7 +315,11 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
                 liveStats = SessionStats(),
                 history = emptyList(),
                 switchEvents = emptyList(),
-                stats = SessionStats()
+                stats = SessionStats(),
+                lastValidNrRsrpDbm = null,
+                lastValidNrRsrpTimestampMillis = null,
+                lastValidNrRsrpLabel = null,
+                lastValidNrBandLabel = null
             )
         }
     }
@@ -356,7 +384,8 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
                 recordToSavedLog = recordToSavedLog,
                 updateLiveGraph = updateLiveGraph,
                 updateSessionStats = updateSessionStats,
-                maxHistorySamples = MAX_HISTORY_SAMPLES,
+                maxLiveHistorySamples = MAX_LIVE_HISTORY_SAMPLES,
+                maxSavedHistorySamples = MAX_SAVED_HISTORY_SAMPLES,
                 maxSwitchEvents = MAX_SWITCH_EVENTS
             )
         }
@@ -367,7 +396,10 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         val shouldCollect = state.hasPermissions && state.isMonitoring && state.isForeground
         if (shouldCollect) {
             if (collectionJob?.isActive != true) {
-                startCollection(state.intervalSeconds)
+                startCollection(state.intervalMillis)
+            }
+            if (keepAlivePingJob?.isActive != true) {
+                startKeepAlivePing(state.intervalMillis)
             }
         } else {
             stopCollection()
@@ -378,14 +410,15 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         val state = _uiState.value
         stopCollection()
         if (state.hasPermissions && state.isMonitoring && state.isForeground) {
-            startCollection(state.intervalSeconds)
+            startCollection(state.intervalMillis)
+            startKeepAlivePing(state.intervalMillis)
         }
     }
 
-    private fun startCollection(intervalSeconds: Int) {
+    private fun startCollection(intervalMillis: Long) {
         collectionJob?.cancel()
         collectionJob = viewModelScope.launch {
-            repository.observeLteSignal(intervalSeconds * 1000L).collect { snap ->
+            repository.observeLteSignal(intervalMillis).collect { snap ->
                 val state = _uiState.value
                 appendSnapshot(
                     snap = snap,
@@ -397,9 +430,35 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /**
+     * 測定中に 5G NSA レッグ維持等のため 8.8.8.8 へ ICMP Ping を継続送信する。
+     */
+    private fun startKeepAlivePing(intervalMillis: Long) {
+        keepAlivePingJob?.cancel()
+        val cadenceMs = computeKeepAliveCadenceMillis(intervalMillis)
+        keepAlivePingJob = viewModelScope.launch {
+            while (isActive) {
+                val startedAt = System.currentTimeMillis()
+                val seq = ++keepAliveSeq
+                val sample = PingEngine.pingOnce(
+                    sequence = seq,
+                    rawTarget = KEEP_ALIVE_PING_HOST,
+                    protocol = PingProtocol.ICMP,
+                    timeoutMs = KEEP_ALIVE_PING_TIMEOUT_MS
+                )
+                if (!isActive) break
+                _uiState.update { it.copy(keepAlivePingSample = sample) }
+                val elapsed = System.currentTimeMillis() - startedAt
+                delay((cadenceMs - elapsed).coerceAtLeast(250L))
+            }
+        }
+    }
+
     private fun stopCollection() {
         collectionJob?.cancel()
         collectionJob = null
+        keepAlivePingJob?.cancel()
+        keepAlivePingJob = null
     }
 
     override fun onCleared() {
@@ -408,7 +467,14 @@ class LteMonitorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     companion object {
-        private const val MAX_HISTORY_SAMPLES = 180
+        private const val MAX_LIVE_HISTORY_SAMPLES = 360
+        private const val MAX_SAVED_HISTORY_SAMPLES = 2000
         private const val MAX_SWITCH_EVENTS = 100
+        internal const val KEEP_ALIVE_PING_HOST = "8.8.8.8"
+        private const val KEEP_ALIVE_PING_TIMEOUT_MS = 1500
+        private const val MAX_KEEP_ALIVE_CADENCE_MILLIS = 2000L
+
+        internal fun computeKeepAliveCadenceMillis(intervalMillis: Long): Long =
+            intervalMillis.coerceIn(MeasurementIntervalConfig.MIN_MILLIS, MAX_KEEP_ALIVE_CADENCE_MILLIS)
     }
 }

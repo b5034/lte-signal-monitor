@@ -26,7 +26,7 @@ data class PingMonitorUiState(
     val targetHost: String = "8.8.8.8",
     val tcpPortText: String = "443",
     val protocol: PingProtocol = PingProtocol.ICMP,
-    val intervalMillis: Long = 1000L,
+    val intervalMillis: Long = MeasurementIntervalConfig.DEFAULT_MILLIS,
     val timeoutMs: Int = 2000,
     val isRunning: Boolean = false,
     val recordMode: MonitoringRecordMode = MonitoringRecordMode.SAVE_LOG,
@@ -67,6 +67,7 @@ class PingMonitorViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectPreset(host: String) {
+        if (_uiState.value.targetHost.equals(host, ignoreCase = true)) return
         val wasRunning = _uiState.value.isRunning
         val mode = _uiState.value.recordMode
         stop()
@@ -89,7 +90,8 @@ class PingMonitorViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectIntervalMillis(intervalMillis: Long) {
-        _uiState.update { it.copy(intervalMillis = intervalMillis) }
+        val normalized = MeasurementIntervalConfig.normalizeHalfSecondMillis(intervalMillis)
+        _uiState.update { it.copy(intervalMillis = normalized) }
     }
 
     fun start(mode: MonitoringRecordMode = MonitoringRecordMode.SAVE_LOG) {

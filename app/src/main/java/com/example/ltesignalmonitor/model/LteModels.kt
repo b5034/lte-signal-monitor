@@ -84,6 +84,7 @@ data class NrSignalData(
     val ssRsrpDbm: Double? = null,
     val ssRsrqDb: Double? = null,
     val ssSinrDb: Int? = null,
+    val rsrpSourceLabel: String = "SS-RSRP",
     val rsrpRank: SignalQualityRank = SignalQualityRank.UNKNOWN,
     val rsrqRank: SignalQualityRank = SignalQualityRank.UNKNOWN,
     val sinrRank: SignalQualityRank = SignalQualityRank.UNKNOWN,

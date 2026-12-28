@@ -40,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,8 +73,6 @@ import com.example.ltesignalmonitor.model.NeighborCellInfo
 import com.example.ltesignalmonitor.model.NrSignalData
 import com.example.ltesignalmonitor.model.SignalQualityRank
 import com.example.ltesignalmonitor.ui.theme.accentColor
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -85,7 +82,7 @@ fun LteMonitorContent(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenLocationSettings: () -> Unit,
-    onSelectInterval: (Int) -> Unit,
+    onSelectInterval: (Long) -> Unit,
     onClickPlay: () -> Unit,
     onStopMonitoring: () -> Unit,
     onResetStats: () -> Unit,
@@ -186,7 +183,7 @@ private fun DashboardContent(
     modifier: Modifier = Modifier,
     uiState: LteMonitorUiState,
     onOpenLocationSettings: () -> Unit,
-    onSelectInterval: (Int) -> Unit,
+    onSelectInterval: (Long) -> Unit,
     onClickPlay: () -> Unit,
     onStopMonitoring: () -> Unit,
     onResetStats: () -> Unit,
@@ -223,8 +220,9 @@ private fun DashboardContent(
             ControlBar(
                 isMonitoring = uiState.isMonitoring,
                 recordMode = uiState.recordMode,
-                intervalSeconds = uiState.intervalSeconds,
+                intervalMillis = uiState.intervalMillis,
                 lastTimestampMillis = snapshot?.timestampMillis,
+                keepAlivePingSample = uiState.keepAlivePingSample,
                 lastLogSaveMessage = uiState.lastLogSaveMessage,
                 onSelectInterval = onSelectInterval,
                 onClickPlay = onClickPlay,
@@ -272,6 +270,12 @@ private fun DashboardContent(
             item {
                 NrSignalSection(
                     nrData = snapshot?.nrData,
+                    connectionMode = mode,
+                    lteAnchorRsrpDbm = snapshot?.rsrpDbm,
+                    lastValidNrRsrpDbm = uiState.lastValidNrRsrpDbm,
+                    lastValidNrRsrpTimestampMillis = uiState.lastValidNrRsrpTimestampMillis,
+                    lastValidNrRsrpLabel = uiState.lastValidNrRsrpLabel,
+                    lastValidNrBandLabel = uiState.lastValidNrBandLabel,
                     stats = uiState.stats,
                     onResetStats = onResetStats,
                     showReset = !showLteSection
@@ -415,6 +419,12 @@ private fun DashboardContent(
 @Composable
 private fun NrSignalSection(
     nrData: NrSignalData?,
+    connectionMode: CellularConnectionMode,
+    lteAnchorRsrpDbm: Double?,
+    lastValidNrRsrpDbm: Double?,
+    lastValidNrRsrpTimestampMillis: Long?,
+    lastValidNrRsrpLabel: String?,
+    lastValidNrBandLabel: String?,
     stats: com.example.ltesignalmonitor.model.SessionStats,
     onResetStats: () -> Unit,
     showReset: Boolean
@@ -468,15 +478,57 @@ private fun NrSignalSection(
             }
         }
 
+        val nrRsrpSubtitle = if (nrData?.ssRsrpDbm != null && nrData.rsrpSourceLabel != "SS-RSRP") {
+            "5G 同期信号受信電力（${nrData.rsrpSourceLabel} から補完 / 0.1 dBm 単位）"
+        } else {
+            "5G 同期信号受信電力（0.1 dBm 単位）"
+        }
         SignalMetricCard(
             title = "5G SS-RSRP",
-            subtitle = "5G 同期信号受信電力（0.1 dBm 単位）",
+            subtitle = nrRsrpSubtitle,
             valueText = nrData?.ssRsrpDbm?.let { formatOneDecimal(it) },
             unit = "dBm",
             rank = nrData?.rsrpRank ?: SignalQualityRank.UNKNOWN,
             progress = SignalQualityEvaluator.normalize(nrData?.ssRsrpDbm, -140.0, -60.0),
             statsText = formatDecimalStats(stats.nrRsrp)
         )
+        if (nrData?.ssRsrpDbm == null) {
+            val infoText = buildString {
+                if (lastValidNrRsrpDbm != null) {
+                    val bandPrefix = lastValidNrBandLabel?.let { "$it " }.orEmpty()
+                    val srcPrefix = lastValidNrRsrpLabel?.takeIf { it != "SS-RSRP" }?.let { "($it) " }.orEmpty()
+                    val timeStr = lastValidNrRsrpTimestampMillis?.let { " • ${formatTime(it)}" }.orEmpty()
+                    append("直近取得: ${bandPrefix}${srcPrefix}${formatOneDecimal(lastValidNrRsrpDbm)} dBm$timeStr\n")
+                }
+                if (connectionMode == CellularConnectionMode.NR_NSA) {
+                    val anchorStr = lteAnchorRsrpDbm?.let { "（現在 4G アンカー RSRP: ${formatOneDecimal(it)} dBm）" }.orEmpty()
+                    append("5G NSA で 5G 電波の受信休止中はモデムから SS-RSRP が未報告となります$anchorStr。データ通信発生時に再表示されます。")
+                } else {
+                    append("モデムから 5G NR の SS-RSRP が未報告です（セル再取得・データ通信発生時に更新されます）。")
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF7C3AED).copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = Color(0xFF7C3AED),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = infoText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         SignalMetricCard(
             title = "5G SS-RSRQ",
             subtitle = "5G 同期信号受信品質（0.1 dB 単位）",
@@ -612,10 +664,11 @@ private fun LocationDisabledBanner(onOpenLocationSettings: () -> Unit) {
 private fun ControlBar(
     isMonitoring: Boolean,
     recordMode: MonitoringRecordMode,
-    intervalSeconds: Int,
+    intervalMillis: Long,
     lastTimestampMillis: Long?,
+    keepAlivePingSample: com.example.ltesignalmonitor.model.PingSample?,
     lastLogSaveMessage: String?,
-    onSelectInterval: (Int) -> Unit,
+    onSelectInterval: (Long) -> Unit,
     onClickPlay: () -> Unit,
     onStopMonitoring: () -> Unit
 ) {
@@ -670,25 +723,10 @@ private fun ControlBar(
                 )
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "間隔:",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                listOf(1, 2, 5).forEach { sec ->
-                    FilterChip(
-                        selected = intervalSeconds == sec,
-                        onClick = { onSelectInterval(sec) },
-                        label = { Text("${sec}秒", maxLines = 1, softWrap = false) }
-                    )
-                }
-            }
+            MeasurementIntervalSelector(
+                intervalMillis = intervalMillis,
+                onSelectIntervalMillis = onSelectInterval
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -736,6 +774,11 @@ private fun ControlBar(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
+
+            KeepAlivePingStatusBadge(
+                isMonitoring = isMonitoring,
+                sample = keepAlivePingSample
+            )
         }
     }
 }
@@ -1301,7 +1344,6 @@ private fun formatIntegerStats(stats: MetricStats?): String {
 }
 
 private fun formatTime(timestampMillis: Long?): String {
-    if (timestampMillis == null) return "--:--:--"
-    val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    return formatter.format(Date(timestampMillis))
+    if (timestampMillis == null) return "--:--:--.-"
+    return MeasurementIntervalConfig.formatTimestampTenths(timestampMillis)
 }

@@ -1,5 +1,6 @@
 package com.example.ltesignalmonitor
 
+import com.example.ltesignalmonitor.data.LteSignalRepository
 import com.example.ltesignalmonitor.data.PingEngine
 import com.example.ltesignalmonitor.data.PingLogFormatter
 import com.example.ltesignalmonitor.data.PingQualityEvaluator
@@ -7,6 +8,8 @@ import com.example.ltesignalmonitor.model.PingProtocol
 import com.example.ltesignalmonitor.model.PingSample
 import com.example.ltesignalmonitor.model.PingSessionStats
 import com.example.ltesignalmonitor.model.PingUsabilityGrade
+import com.example.ltesignalmonitor.ui.LteMonitorViewModel
+import com.example.ltesignalmonitor.ui.MeasurementIntervalConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -170,6 +173,27 @@ class PingMonitorTest {
         val line = PingLogFormatter.formatLine(malicious)
         assertFalse(line.contains('\n'))
         assertFalse(line.contains('\r'))
+    }
+
+    @Test
+    fun supportsHalfSecondMeasurementIntervals() {
+        assertEquals(500L, MeasurementIntervalConfig.DEFAULT_MILLIS)
+        assertEquals(500L, LteSignalRepository.MIN_POLL_INTERVAL_MILLIS)
+        assertEquals(500L, MeasurementIntervalConfig.normalizeHalfSecondMillis(200L))
+        assertEquals(1500L, MeasurementIntervalConfig.normalizeHalfSecondMillis(1400L))
+        assertEquals(10_000L, MeasurementIntervalConfig.normalizeHalfSecondMillis(15_000L))
+        assertEquals(1000L, MeasurementIntervalConfig.stepUp(500L))
+        assertEquals(500L, MeasurementIntervalConfig.stepDown(500L))
+        assertEquals(1000L, MeasurementIntervalConfig.stepDown(1500L))
+        assertEquals("0.5秒", MeasurementIntervalConfig.formatLabel(500L))
+        assertEquals("1.5秒", MeasurementIntervalConfig.formatLabel(1500L))
+        assertTrue(MeasurementIntervalConfig.formatTimestampTenths(1700000000500L).endsWith(".5"))
+
+        assertEquals("8.8.8.8", LteMonitorViewModel.KEEP_ALIVE_PING_HOST)
+        assertEquals(500L, LteMonitorViewModel.computeKeepAliveCadenceMillis(500L))
+        assertEquals(1500L, LteMonitorViewModel.computeKeepAliveCadenceMillis(1500L))
+        assertEquals(2000L, LteMonitorViewModel.computeKeepAliveCadenceMillis(2000L))
+        assertEquals(2000L, LteMonitorViewModel.computeKeepAliveCadenceMillis(5000L))
     }
 
     private fun sample(seq: Int, success: Boolean, rtt: Double?): PingSample = PingSample(

@@ -223,7 +223,11 @@ object LteSignalStateReducer {
                 resetForMonitorOnly -> SessionStats()
                 restoredStats != null -> restoredStats
                 else -> state.stats
-            }
+            },
+            lastValidNrRsrpDbm = if (clearLive) null else state.lastValidNrRsrpDbm,
+            lastValidNrRsrpTimestampMillis = if (clearLive) null else state.lastValidNrRsrpTimestampMillis,
+            lastValidNrRsrpLabel = if (clearLive) null else state.lastValidNrRsrpLabel,
+            lastValidNrBandLabel = if (clearLive) null else state.lastValidNrBandLabel
         )
     }
 
@@ -234,7 +238,8 @@ object LteSignalStateReducer {
         recordToSavedLog: Boolean,
         updateLiveGraph: Boolean,
         updateSessionStats: Boolean,
-        maxHistorySamples: Int = 180,
+        maxLiveHistorySamples: Int = 360,
+        maxSavedHistorySamples: Int = 2000,
         maxSwitchEvents: Int = 100
     ): LteMonitorUiState {
         val canPlot = snap.isAnySignalDetected && SignalGraphSelector.hasAnyPlotMetric(snap)
@@ -245,7 +250,7 @@ object LteSignalStateReducer {
         }
 
         val nextLiveHistory = if (updateLiveGraph && canPlot) {
-            (state.liveHistory + snap).takeLast(maxHistorySamples)
+            (state.liveHistory + snap).takeLast(maxLiveHistorySamples)
         } else {
             state.liveHistory
         }
@@ -261,7 +266,7 @@ object LteSignalStateReducer {
         }
 
         val nextHistory = if (recordToSavedLog && canPlot) {
-            (state.history + snap).takeLast(maxHistorySamples)
+            (state.history + snap).takeLast(maxSavedHistorySamples)
         } else {
             state.history
         }
@@ -276,6 +281,7 @@ object LteSignalStateReducer {
             state.stats
         }
 
+        val validNrRsrp = snap.nrData?.ssRsrpDbm
         return state.copy(
             isLocationEnabled = isLocationEnabled,
             snapshot = snap,
@@ -284,7 +290,11 @@ object LteSignalStateReducer {
             liveSwitchEvents = nextLiveSwitchEvents,
             liveStats = nextLiveStats,
             history = nextHistory,
-            switchEvents = nextSwitchEvents
+            switchEvents = nextSwitchEvents,
+            lastValidNrRsrpDbm = validNrRsrp ?: state.lastValidNrRsrpDbm,
+            lastValidNrRsrpTimestampMillis = if (validNrRsrp != null) snap.timestampMillis else state.lastValidNrRsrpTimestampMillis,
+            lastValidNrRsrpLabel = if (validNrRsrp != null) snap.nrData.rsrpSourceLabel else state.lastValidNrRsrpLabel,
+            lastValidNrBandLabel = if (validNrRsrp != null) snap.nrData.bandInfo?.bandCode else state.lastValidNrBandLabel
         )
     }
 }

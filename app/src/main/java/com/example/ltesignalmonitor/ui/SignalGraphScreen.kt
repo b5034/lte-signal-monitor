@@ -75,8 +75,6 @@ import com.example.ltesignalmonitor.model.MonitoringRecordMode
 import com.example.ltesignalmonitor.model.SignalQualityRank
 import com.example.ltesignalmonitor.model.SignalSwitchEvent
 import com.example.ltesignalmonitor.ui.theme.accentColor
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 private data class ChartThreshold(
@@ -440,6 +438,11 @@ private fun GraphControlCard(
                 )
             }
 
+            KeepAlivePingStatusBadge(
+                isMonitoring = uiState.isMonitoring,
+                sample = uiState.keepAlivePingSample
+            )
+
             // 表示対象切替（自動 / 5G NR / 4G LTE）
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -482,7 +485,7 @@ private fun GraphControlCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf(30, 60, 120).forEach { count ->
+                    listOf(30, 60, 120, 240).forEach { count ->
                         FilterChip(
                             selected = uiState.graphWindowSize == count,
                             onClick = { onSelectWindowSize(count) },
@@ -1103,6 +1106,5 @@ private fun SwitchEventsCard(events: List<SignalSwitchEvent>) {
 }
 
 private fun formatGraphTime(timestampMillis: Long): String {
-    val formatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-    return formatter.format(Date(timestampMillis))
+    return MeasurementIntervalConfig.formatTimestampTenths(timestampMillis)
 }

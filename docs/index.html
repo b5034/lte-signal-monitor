@@ -124,10 +124,10 @@
       <div class="badge">Android 8.0+ / 4G LTE &amp; 5G NSA/SA / 非Root</div>
       <h1>4G / 5G 電波品質モニター</h1>
       <p class="lead">
-        Google Play 不要。Android スマホのブラウザから直接ダウンロードしてインストールできます（v1.0.1・約 1.4 MB）。
+        Google Play 不要。Android スマホのブラウザから直接ダウンロードしてインストールできます（v1.0.2・約 1.4 MB）。
       </p>
-      <a class="btn" href="https://github.com/b5034/lte-signal-monitor/releases/download/v1.0.1/LteSignalMonitor-v1.0.1.apk">
-        APK をダウンロード (v1.0.1)
+      <a class="btn" href="https://github.com/b5034/lte-signal-monitor/releases/download/v1.0.2/LteSignalMonitor-v1.0.2.apk">
+        APK をダウンロード (v1.0.2)
       </a>
       <br>
       <a class="btn-sub" href="https://github.com/b5034/lte-signal-monitor/releases/latest">
@@ -135,15 +135,15 @@
       </a>
       <div class="meta">
         パッケージ ID: <code>io.github.b5034.ltesignalmonitor</code><br>
-        SHA-256: <code>2ead8782ecb6efc30f77835f1e85527928a96d63d1a465b5592ae32e08943e72</code>
+        SHA-256: <code>73e6431ee9b16bed0eb802224a62ed9f293712f7901911d459b07130eb0ed947</code>
       </div>
     </div>
 
     <div class="card">
       <h2>スマホだけでインストールする手順</h2>
       <ol>
-        <li>上の「<strong>APK をダウンロード</strong>」ボタンをタップし、<code>LteSignalMonitor-v1.0.1.apk</code> を保存します。</li>
-        <li>既に v1.0.0 をインストール済みの場合は、ダウンロードした v1.0.1 の APK を開くだけでデータを保持したまま上書きアップデートできます。</li>
+        <li>上の「<strong>APK をダウンロード</strong>」ボタンをタップし、<code>LteSignalMonitor-v1.0.2.apk</code> を保存します。</li>
+        <li>既に v1.0.0 / v1.0.1 をインストール済みの場合は、ダウンロードした v1.0.2 の APK を開くだけでデータを保持したまま上書きアップデートできます。</li>
         <li>ダウンロード完了通知、またはスマホの「Files（ファイル）」アプリからダウンロードした <code>.apk</code> をタップします。</li>
         <li>「不明なアプリをインストールできません」等の案内が出たら、<strong>「設定」→「この提供元を許可」</strong> をオンにして戻ります。</li>
         <li>「インストール」をタップして完了です（Play プロテクトの確認が出た場合は内容を確認し「そのままインストール」を選択）。</li>
@@ -154,9 +154,9 @@
     <div class="card">
       <h2>搭載機能</h2>
       <ul>
-        <li><strong>4G / 5G リアルタイム測定</strong>：5G SA / 5G NSA / 4G LTE 自動判別、周波数 (MHz)・EARFCN / NR-ARFCN、0.1 単位の RSRP / RSRQ、SINR、PLMN・PCI・TAC・eNB-LCID・帯域幅・TA 概算距離・周辺セル一覧</li>
-        <li><strong>RSRP・RSRQ 時系列グラフ</strong>：対象切替・基準線・チャネル変化マーカー・ハンドオーバ履歴・24 列 CSV 出力</li>
-        <li><strong>Ping モニター</strong>：ICMP / TCP / HTTPS 対応、RTT グラフ、ジッター・ロス統計、最大 2,000 件ログ</li>
+        <li><strong>4G / 5G リアルタイム測定（0.5秒単位）</strong>：5G SA / 5G NSA / 4G LTE 自動判別、0.5秒〜10.0秒の 0.5秒刻み計測（初期値 <code>0.5秒</code>）、測定中の常時 <code>8.8.8.8</code> 通信維持 Ping（5G NSA 休止防止）、<code>SS-RSRP</code> 優先抽出＋代替補完表示</li>
+        <li><strong>RSRP・RSRQ 時系列グラフ</strong>：対象切替・30/60/120/240件表示・基準線・チャネル変化マーカー・ハンドオーバ履歴・24 列 CSV 出力（モニタリングのみモード時も含めリアルタイム描画）</li>
+        <li><strong>Ping モニター</strong>：ICMP / TCP / HTTPS 対応、0.5秒単位計測、RTT グラフ、ジッター・ロス統計、最大 2,000 件ログ</li>
         <li><strong>再生 / 停止＆記録モード選択</strong>：「ログを保存して再生（CSV 自動保存＆端末書き出し）」と「保存せずにモニタリングのみ」を切り替え可能</li>
         <li><strong>Galaxy バンド固定支援</strong>：標準バンド選択画面・ServiceMode・通信設定呼び出し、目標バンド/ARFCN のリアルタイム固定監視</li>
       </ul>

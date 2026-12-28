@@ -171,4 +171,49 @@ class NrBandResolverTest {
             LteBandResolver.evaluateLockStatus(snap5gNsa, targetBand = 1, targetEarfcn = 100, targetIsNr = false)
         )
     }
+
+    @Test
+    fun normalizesAndroid13NrRsrpFull3gppRange() {
+        assertEquals(-156.0, LteSignalRepository.normalizeNrRsrp(-156)!!, 0.01)
+        assertEquals(-145.0, LteSignalRepository.normalizeNrRsrp(-145)!!, 0.01)
+        assertEquals(-40.0, LteSignalRepository.normalizeNrRsrp(-40)!!, 0.01)
+        assertEquals(-31.0, LteSignalRepository.normalizeNrRsrp(-31)!!, 0.01)
+        assertEquals(null, LteSignalRepository.normalizeNrRsrp(-157))
+        assertEquals(null, LteSignalRepository.normalizeNrRsrp(-30))
+        assertEquals(null, LteSignalRepository.normalizeNrRsrp(Int.MAX_VALUE))
+        assertEquals(null, LteSignalRepository.normalizeNrRsrp(null))
+    }
+
+    @Test
+    fun selectsBestNrSignalAcrossCellInfoAndSignalStrengthFallbacks() {
+        // 1. primary が ssRsrp 未報告で csiRsrp のみ持つ場合でも、fallback (SignalStrength) 側に ssRsrp があれば ssRsrp を優先する
+        val preferFallbackSs = LteSignalRepository.selectNrSignalValues(
+            listOf(
+                LteSignalRepository.NrStrengthCandidate(ssRsrp = Int.MAX_VALUE, csiRsrp = -108),
+                LteSignalRepository.NrStrengthCandidate(ssRsrp = -87, csiRsrp = Int.MAX_VALUE)
+            )
+        )
+        assertEquals(-87.0, preferFallbackSs.rsrpDbm!!, 0.01)
+        assertEquals("SS-RSRP", preferFallbackSs.rsrpSourceLabel)
+
+        // 2. ssRsrp が全候補で未報告なら CSI-RSRP へフォールバックする
+        val fallbackCsi = LteSignalRepository.selectNrSignalValues(
+            listOf(
+                LteSignalRepository.NrStrengthCandidate(ssRsrp = Int.MAX_VALUE, csiRsrp = -102, csiRsrq = -11, csiSinr = 14)
+            )
+        )
+        assertEquals(-102.0, fallbackCsi.rsrpDbm!!, 0.01)
+        assertEquals("CSI-RSRP", fallbackCsi.rsrpSourceLabel)
+        assertEquals(-11.0, fallbackCsi.rsrqDb!!, 0.01)
+        assertEquals(14, fallbackCsi.sinrDb)
+
+        // 3. ssRsrp・csiRsrp ともに未報告なら NR dBm へフォールバックする
+        val fallbackDbm = LteSignalRepository.selectNrSignalValues(
+            listOf(
+                LteSignalRepository.NrStrengthCandidate(ssRsrp = Int.MAX_VALUE, csiRsrp = Int.MAX_VALUE, dbm = -95)
+            )
+        )
+        assertEquals(-95.0, fallbackDbm.rsrpDbm!!, 0.01)
+        assertEquals("NR dBm", fallbackDbm.rsrpSourceLabel)
+    }
 }

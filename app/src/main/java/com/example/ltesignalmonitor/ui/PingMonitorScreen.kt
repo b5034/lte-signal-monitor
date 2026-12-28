@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -102,13 +103,6 @@ private val PRESET_HOSTS = listOf(
     "1.1.1.1" to "Cloudflare",
     "google.com" to "Google",
     "yahoo.co.jp" to "Yahoo! JP"
-)
-
-private val INTERVAL_OPTIONS = listOf(
-    500L to "0.5秒",
-    1000L to "1秒",
-    2000L to "2秒",
-    5000L to "5秒"
 )
 
 private enum class PingLogFilter(val label: String) {
@@ -340,25 +334,10 @@ private fun TargetControlCard(
                 )
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "間隔:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                INTERVAL_OPTIONS.forEach { (ms, label) ->
-                    FilterChip(
-                        selected = uiState.intervalMillis == ms,
-                        onClick = { onSelectIntervalMillis(ms) },
-                        label = { Text(label, maxLines = 1, softWrap = false) }
-                    )
-                }
-            }
+            MeasurementIntervalSelector(
+                intervalMillis = uiState.intervalMillis,
+                onSelectIntervalMillis = onSelectIntervalMillis
+            )
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -452,7 +431,9 @@ private fun TargetControlCard(
 
                     IconButton(
                         onClick = onClearHistory,
-                        enabled = uiState.samples.isNotEmpty()
+                        enabled = uiState.samples.isNotEmpty() ||
+                            uiState.liveSamples.isNotEmpty() ||
+                            uiState.stats.sentCount > 0
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -599,139 +580,171 @@ private fun PingLineChart(
                 )
             }
         } else {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${yCeiling.toInt()} ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "${midValue.toInt()} ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "0 ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 46.dp, top = 6.dp, bottom = 6.dp, end = 4.dp)
-            ) {
-                val width = size.width
-                val height = size.height
-                if (width <= 0f || height <= 0f) return@Canvas
-
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-                listOf(0f, height / 2f, height).forEach { y ->
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(width, y),
-                        strokeWidth = 1.dp.toPx(),
-                        pathEffect = dashEffect
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "${yCeiling.toInt()} ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "${midValue.toInt()} ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "0 ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
-                val slotCount = maxOf(samples.size - 1, 1)
-                val stepX = width / slotCount.toFloat()
+                Spacer(modifier = Modifier.width(8.dp))
 
-                val segments = mutableListOf<List<Offset>>()
-                var currentSegment = mutableListOf<Offset>()
-                val lossIndices = mutableListOf<Float>()
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(top = 8.dp, bottom = 8.dp, end = 4.dp)
+                ) {
+                    val width = size.width
+                    val height = size.height
+                    if (width <= 0f || height <= 0f) return@Canvas
 
-                samples.forEachIndexed { index, sample ->
-                    val x = if (samples.size == 1) width else index * stepX
-                    if (sample.success && sample.rttMs != null) {
-                        val ratio = (sample.rttMs / yCeiling).toFloat().coerceIn(0f, 1f)
-                        val y = height * (1f - ratio)
-                        currentSegment.add(Offset(x, y))
-                    } else {
-                        lossIndices.add(x)
-                        if (currentSegment.isNotEmpty()) {
-                            segments.add(currentSegment)
-                            currentSegment = mutableListOf()
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+                    listOf(0f, height / 2f, height).forEach { y ->
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(width, y),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                    }
+
+                    val slotCount = maxOf(samples.size - 1, 1)
+                    val stepX = width / slotCount.toFloat()
+
+                    val segments = mutableListOf<List<Offset>>()
+                    var currentSegment = mutableListOf<Offset>()
+                    val lossIndices = mutableListOf<Float>()
+
+                    samples.forEachIndexed { index, sample ->
+                        val x = if (samples.size == 1) width * 0.5f else index * stepX
+                        if (sample.success && sample.rttMs != null) {
+                            val ratio = (sample.rttMs / yCeiling).toFloat().coerceIn(0f, 1f)
+                            val y = height * (1f - ratio)
+                            currentSegment.add(Offset(x, y))
+                        } else {
+                            lossIndices.add(x)
+                            if (currentSegment.isNotEmpty()) {
+                                segments.add(currentSegment)
+                                currentSegment = mutableListOf()
+                            }
                         }
                     }
-                }
-                if (currentSegment.isNotEmpty()) {
-                    segments.add(currentSegment)
-                }
+                    if (currentSegment.isNotEmpty()) {
+                        segments.add(currentSegment)
+                    }
 
-                segments.forEach { points ->
-                    if (points.size >= 2) {
-                        val linePath = Path().apply {
-                            moveTo(points.first().x, points.first().y)
-                            points.drop(1).forEach { pt -> lineTo(pt.x, pt.y) }
-                        }
-                        val fillPath = Path().apply {
-                            moveTo(points.first().x, height)
-                            points.forEach { pt -> lineTo(pt.x, pt.y) }
-                            lineTo(points.last().x, height)
-                            close()
-                        }
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    lineColor.copy(alpha = 0.28f),
-                                    lineColor.copy(alpha = 0.02f)
+                    segments.forEach { points ->
+                        if (points.size >= 2) {
+                            val linePath = Path().apply {
+                                moveTo(points.first().x, points.first().y)
+                                points.drop(1).forEach { pt -> lineTo(pt.x, pt.y) }
+                            }
+                            val fillPath = Path().apply {
+                                moveTo(points.first().x, height)
+                                points.forEach { pt -> lineTo(pt.x, pt.y) }
+                                lineTo(points.last().x, height)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        lineColor.copy(alpha = 0.28f),
+                                        lineColor.copy(alpha = 0.02f)
+                                    )
                                 )
                             )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = lineColor,
-                            style = Stroke(
-                                width = 2.5.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                            drawPath(
+                                path = linePath,
+                                color = lineColor,
+                                style = Stroke(
+                                    width = 2.5.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
+                        } else if (points.size == 1) {
+                            val pt = points.first()
+                            if (samples.size == 1) {
+                                drawLine(
+                                    color = lineColor.copy(alpha = 0.35f),
+                                    start = Offset(0f, pt.y),
+                                    end = Offset(width, pt.y),
+                                    strokeWidth = 1.5.dp.toPx(),
+                                    pathEffect = dashEffect
+                                )
+                            }
+                            drawCircle(
+                                color = lineColor.copy(alpha = 0.22f),
+                                radius = 7.5.dp.toPx(),
+                                center = pt
+                            )
+                            drawCircle(
+                                color = lineColor,
+                                radius = 4.dp.toPx(),
+                                center = pt
+                            )
+                        }
+                    }
+
+                    segments.lastOrNull()?.lastOrNull()?.let { latestPt ->
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.25f),
+                            radius = 7.dp.toPx(),
+                            center = latestPt
                         )
-                    } else if (points.size == 1) {
                         drawCircle(
                             color = lineColor,
-                            radius = 4.dp.toPx(),
-                            center = points.first()
+                            radius = 3.5.dp.toPx(),
+                            center = latestPt
                         )
                     }
-                }
 
-                segments.lastOrNull()?.lastOrNull()?.let { latestPt ->
-                    drawCircle(
-                        color = lineColor.copy(alpha = 0.25f),
-                        radius = 7.dp.toPx(),
-                        center = latestPt
-                    )
-                    drawCircle(
-                        color = lineColor,
-                        radius = 3.5.dp.toPx(),
-                        center = latestPt
-                    )
-                }
-
-                lossIndices.forEach { x ->
-                    drawLine(
-                        color = Color(0xFFDC2626).copy(alpha = 0.65f),
-                        start = Offset(x, 0f),
-                        end = Offset(x, height),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    drawCircle(
-                        color = Color(0xFFDC2626),
-                        radius = 4.dp.toPx(),
-                        center = Offset(x, 4.dp.toPx())
-                    )
+                    lossIndices.forEach { x ->
+                        drawLine(
+                            color = Color(0xFFDC2626).copy(alpha = 0.65f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, height),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        drawCircle(
+                            color = Color(0xFFDC2626),
+                            radius = 4.dp.toPx(),
+                            center = Offset(x, 4.dp.toPx())
+                        )
+                    }
                 }
             }
         }
